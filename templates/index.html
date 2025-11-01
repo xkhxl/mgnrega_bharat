@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MGNREGA Bharat Digital</title>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    body {
+      font-family: "Segoe UI", sans-serif;
+      text-align: center;
+      background: #f8fafc;
+      margin: 0;
+      padding: 20px;
+    }
+
+    h1 {
+      color: #1d4ed8;
+    }
+
+    select, button {
+      padding: 10px;
+      margin: 10px;
+      border-radius: 8px;
+      border: 1px solid #ccc;
+      font-size: 16px;
+    }
+
+    .card {
+      background: white;
+      border-radius: 16px;
+      padding: 20px;
+      margin: 20px auto;
+      width: 320px;
+      box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+    }
+
+    .emoji {
+      font-size: 40px;
+    }
+
+    #locationInfo {
+      background: #e0f2fe;
+      border-radius: 8px;
+      padding: 10px;
+      width: fit-content;
+      margin: 0 auto;
+      color: #0369a1;
+    }
+
+    canvas {
+      margin-top: 20px;
+      max-width: 600px;
+      background: white;
+      border-radius: 10px;
+      padding: 10px;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+    }
+  </style>
+</head>
+
+<body>
+
+  <h1>🌾 MGNREGA Bharat Digital</h1>
+
+  <div>
+    <select id="districtSelect">
+      <option value="">Select District</option>
+    </select>
+    <button onclick="getData()">Show Data</button>
+  </div>
+
+  <div id="locationInfo" style="margin-top: 10px; font-size: 14px; color: #333;"></div>
+
+  <div id="result"></div>
+  <canvas id="trendChart"></canvas>
+
+  <script>
+    const API_BASE = "http://127.0.0.1:5000";
+    let chart;
+
+    async function loadDistricts() {
+      const res = await fetch(`${API_BASE}/districts`);
+      const districts = await res.json();
+      const select = document.getElementById("districtSelect");
+      districts.forEach(d => {
+        const opt = document.createElement("option");
+        opt.value = d;
+        opt.textContent = d;
+        select.appendChild(opt);
+      });
+    }
+
+    function formatNumber(value) {
+      if (value === null || value === undefined) return 'N/A';
+      if (isNaN(value)) return value;
+      const num = parseFloat(value);
+      if (num >= 10000000) return (num / 10000000).toFixed(2) + " Cr";
+      if (num >= 100000) return (num / 100000).toFixed(2) + " L";
+      return num.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+    }
+
+    async function getData() {
+      const district = document.getElementById("districtSelect").value;
+      if (!district) return alert("Please select a district");
+
+      const res = await fetch(`${API_BASE}/performance?district=${district}`);
+      const data = await res.json();
+
+      if (data.error) {
+        document.getElementById("result").innerHTML = `<p>No data found for ${district}</p>`;
+        return;
+      }
+
+      const latest = data[data.length - 1];
+
+      const html = `
+        <div class="card">
+          <div class="emoji">👷‍♂️</div>
+          <h3>${district}</h3>
+          <p><b>Year:</b> ${latest.year}</p>
+          <p><b>Households Worked:</b> ${formatNumber(latest.households_worked)}</p>
+          <p><b>Expenditure (₹ Lakhs):</b> ${formatNumber(latest.expenditure)}</p>
+          <p><b>Avg Days per HH:</b> ${formatNumber(latest.avg_days)}</p>
+        </div>`;
+      document.getElementById("result").innerHTML = html;
+
+      const ctx = document.getElementById("trendChart").getContext("2d");
+      const years = data.map(d => d.year);
+      const expenditure = data.map(d => parseFloat(d.expenditure) || 0);
+      const avgDays = data.map(d => parseFloat(d.avg_days) || 0);
+
+      if (chart) chart.destroy();
+
+      chart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: years,
+          datasets: [
+            {
+              label: "Expenditure (₹ Lakhs)",
+              data: expenditure,
+              borderColor: "#1d4ed8",
+              backgroundColor: "rgba(29,78,216,0.1)",
+              tension: 0.3
+            },
+            {
+              label: "Avg Days per HH",
+              data: avgDays,
+              borderColor: "#16a34a",
+              backgroundColor: "rgba(22,163,74,0.1)",
+              tension: 0.3
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          plugins: {
+            legend: { position: 'bottom' },
+            title: { display: true, text: `📊 ${district} - Performance Trend Over Years` }
+          },
+          scales: {
+            y: { beginAtZero: true }
+          }
+        }
+      });
+    }
+
+    async function detectUserDistrict() {
+      if (!navigator.geolocation) {
+        console.log("Geolocation not supported");
+        return;
+      }
+
+      navigator.geolocation.getCurrentPosition(async (pos) => {
+        const { latitude, longitude } = pos.coords;
+        console.log(`Detected location: ${latitude}, ${longitude}`);
+
+        try {
+          const geoRes = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`
+          );
+          const data = await geoRes.json();
+          console.log("Reverse geocode result:", data);
+
+          const possibleDistrict =
+            data.address.county ||
+            data.address.state_district ||
+            data.address.district ||
+            data.address.region;
+
+          const locDiv = document.getElementById("locationInfo");
+          locDiv.innerHTML = `
+            <p><b>Location Detected:</b> ${possibleDistrict || "Unknown"}</p>
+            <p><small>Lat: ${latitude.toFixed(3)}, Lon: ${longitude.toFixed(3)}</small></p>
+          `;
+
+          if (possibleDistrict) {
+            const select = document.getElementById("districtSelect");
+            const match = Array.from(select.options).find(opt =>
+              opt.value.toLowerCase().includes(possibleDistrict.toLowerCase())
+            );
+            if (match) {
+              select.value = match.value;
+              getData();
+            }
+          }
+        } catch (err) {
+          console.error("Error fetching location:", err);
+        }
+      });
+    }
+
+    loadDistricts().then(detectUserDistrict);
+  </script>
+</body>
+</html>
